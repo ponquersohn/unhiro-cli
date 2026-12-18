@@ -108,6 +108,35 @@ def call(path, method="GET", body=None, *, reconnect=False, **params):
             auth = json.loads(keyring.get_password("unhiro", key) or "{}")
         except keyring.errors.NoKeyringError:
             pass
+        if auth.get("entra"):
+            import msal
+
+            entra = auth["entra"]
+            cache = msal.SerializableTokenCache()
+            cache.deserialize(entra["cache"])
+            client = msal.PublicClientApplication(
+                entra["client"],
+                authority="https://login.microsoftonline.com/" + entra["tenant"],
+                token_cache=cache,
+            )
+            accounts = client.get_accounts()
+            result = (
+                client.acquire_token_silent(
+                    ["api://" + entra["audience"] + "/access_as_user"],
+                    account=accounts[0],
+                )
+                if accounts
+                else None
+            )
+            if cache.has_state_changed:
+                entra["cache"] = cache.serialize()
+                try:
+                    keyring.set_password("unhiro", key, json.dumps(auth))
+                except keyring.errors.KeyringError:
+                    fail("No usable operating system credential store")
+            if not result or "access_token" not in result:
+                fail("Login required", 3)
+            token = result["access_token"]
     token = token or auth.get("token")
     headers = {"Authorization": "Bearer " + token} if token else {}
     with httpx.Client(
@@ -166,24 +195,43 @@ def login(
     username: str = "admin",
     idp: str = "local",
     password_stdin: bool = typer.Option(False, "--password-stdin"),
+    device_code: bool = typer.Option(False, "--device-code"),
 ):
     if password_stdin and idp != "local":
         fail("--password-stdin is only available for local login")
+    if device_code and idp != "entra":
+        fail("--device-code is only available for Entra login")
     info = call("auth/providers")
     if info["development"]:
         return typer.echo("Development administrator")
     if idp == "entra":
         import msal
 
-        if not info["entra"] or not info["client"] or not interactive:
-            fail("Interactive Entra login unavailable")
-        result = msal.PublicClientApplication(
+        if not info["entra"] or not info["client"]:
+            fail("Entra login unavailable")
+        if not device_code and not interactive:
+            fail("Interactive Entra login unavailable; use --device-code")
+        cache = msal.SerializableTokenCache()
+        client = msal.PublicClientApplication(
             info["client"],
             authority="https://login.microsoftonline.com/" + info["tenant"],
-        ).acquire_token_interactive(["api://" + info["audience"] + "/access_as_user"])
+            token_cache=cache,
+        )
+        scopes = ["api://" + info["audience"] + "/access_as_user"]
+        if device_code:
+            flow = client.initiate_device_flow(scopes=scopes)
+            if "user_code" not in flow:
+                fail("Device code login unavailable")
+            typer.echo(flow["message"], err=True)
+            result = client.acquire_token_by_device_flow(flow)
+        else:
+            result = client.acquire_token_interactive(scopes)
         if "access_token" not in result:
             fail("Login failed")
-        auth = dict(token=result["access_token"])
+        auth = dict(entra=dict(
+            client=info["client"], tenant=info["tenant"],
+            audience=info["audience"], cache=cache.serialize(),
+        ))
     else:
         password = sys.stdin.readline().rstrip("\r\n") if password_stdin else prompt("Password")
         if password_stdin and not password:
