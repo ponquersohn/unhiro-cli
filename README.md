@@ -20,4 +20,4 @@ Interrupting a watch leaves the task running. Use tasks cancel to stop it. Exit 
 
 ## License
 
-Unhiro is source-available. It is free under the PolyForm Noncommercial, Small Business or Free Trial (32-day evaluation) licenses; other use needs a commercial license. See [LICENSE.md](LICENSE.md).
+Licensed under the [Apache License 2.0](LICENSE). See [NOTICE](NOTICE).
