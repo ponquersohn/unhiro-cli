@@ -162,7 +162,13 @@ def prompt(label):
 
 
 @app.command()
-def login(username: str = "admin", idp: str = "local"):
+def login(
+    username: str = "admin",
+    idp: str = "local",
+    password_stdin: bool = typer.Option(False, "--password-stdin"),
+):
+    if password_stdin and idp != "local":
+        fail("--password-stdin is only available for local login")
     info = call("auth/providers")
     if info["development"]:
         return typer.echo("Development administrator")
@@ -179,7 +185,10 @@ def login(username: str = "admin", idp: str = "local"):
             fail("Login failed")
         auth = dict(token=result["access_token"])
     else:
-        call("auth/login", "POST", dict(username=username, password=prompt("Password")))
+        password = sys.stdin.readline().rstrip("\r\n") if password_stdin else prompt("Password")
+        if password_stdin and not password:
+            fail("Password input is empty")
+        call("auth/login", "POST", dict(username=username, password=password))
         auth = dict(cookie=cookie)
     try:
         keyring.set_password("unhiro", key, json.dumps(auth))
